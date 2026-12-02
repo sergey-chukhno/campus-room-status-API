@@ -1,0 +1,31 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.secrets/
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+
+# Original assignment & AI instruction files (local reference only)
+Campus Room Status (1).pdf
+Campus Room Status (1) (1).md
+RULES.md
+docs/ANTIGRAVITY-MASTER-PROMPT.md
+
+# Go build & test artifacts
+/bin/
+campus-room-status
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
