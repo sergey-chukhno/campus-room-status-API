@@ -1,12 +1,9 @@
 package main
 
-import (
-	"fmt"
-	"os"
-)
+import "log/slog"
 
 const version = "0.1.0-dev"
 
 func main() {
-	fmt.Fprintf(os.Stdout, "campus-room-status %s\n", version)
+	slog.Info("campus-room-status initialized", "version", version)
 }
