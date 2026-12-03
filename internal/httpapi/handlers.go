@@ -9,13 +9,17 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
 
 type handlers struct {
-	rooms   *room.Service
-	version string
-	nowFn   func() time.Time
+	rooms     *room.Service
+	closures  *closure.Service
+	overrides OverrideStore
+	refresher MetadataRefresher
+	version   string
+	nowFn     func() time.Time
 }
 
 func (h *handlers) listBuildings(w http.ResponseWriter, r *http.Request) {

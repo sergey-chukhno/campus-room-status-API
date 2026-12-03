@@ -234,10 +234,27 @@ func (r *CampusRepository) EnsureDefaultCampus(ctx context.Context, appCfg confi
 	existing, err := r.GetDefault(ctx)
 	if err == nil {
 		wsCfg, wsErr := r.GetWorkspaceConfig(ctx, existing.ID)
-		if wsErr != nil {
+		if wsErr == nil {
+			return existing, wsCfg, nil
+		}
+		if !errors.Is(wsErr, domain.ErrCampusNotFound) {
 			return domain.Campus{}, domain.WorkspaceConfig{}, wsErr
 		}
-		return existing, wsCfg, nil
+		// Self-heal if a default campus exists without a workspace config row.
+		healed, healErr := r.UpsertWorkspaceConfig(ctx, domain.WorkspaceConfig{
+			CampusID:            existing.ID,
+			ProviderMode:        string(appCfg.GoogleProviderMode),
+			CustomerID:          appCfg.GoogleCustomerID,
+			DelegatedAdminEmail: appCfg.GoogleDelegatedAdminEmail,
+			CredentialsRef:      appCfg.GoogleCredentialsPath,
+			MetadataTTL:         appCfg.CacheMetadataTTL,
+			EventsTTL:           appCfg.CacheEventsTTL,
+			Enabled:             true,
+		})
+		if healErr != nil {
+			return domain.Campus{}, domain.WorkspaceConfig{}, healErr
+		}
+		return existing, healed, nil
 	}
 	if !errors.Is(err, domain.ErrCampusNotFound) {
 		return domain.Campus{}, domain.WorkspaceConfig{}, err

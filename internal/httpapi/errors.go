@@ -48,6 +48,8 @@ func writeDomainError(w http.ResponseWriter, err error, now time.Time) {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAMETERS", err.Error(), now)
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid or missing admin API key", now)
+	case errors.Is(err, domain.ErrClosureOverlap):
+		writeError(w, http.StatusConflict, "CLOSURE_OVERLAP", "An overlapping administrative closure already exists for this target", now)
 	case errors.Is(err, domain.ErrCacheNotReady):
 		writeError(w, http.StatusServiceUnavailable, "GOOGLE_SERVICE_UNAVAILABLE", "Room availability data is temporarily unavailable", now)
 	default:

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sergey-chukhno/campus-room-status-API/internal/cache"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/config"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/domain"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/googleworkspace"
@@ -55,6 +56,8 @@ func run() error {
 
 	campusRepo := storage.NewCampusRepository(pool)
 	overrideRepo := storage.NewOverrideRepository(pool)
+	closureRepo := storage.NewClosureRepository(pool)
+	closureSvc := closure.NewService(closureRepo, nil)
 
 	// 2. Ensure default campus exists on first boot, then load all enabled campuses.
 	if _, _, err := campusRepo.EnsureDefaultCampus(rootCtx, cfg); err != nil {
@@ -116,19 +119,24 @@ func run() error {
 	mgr.StartAll(rootCtx)
 
 	// 6. Wire HTTP API server.
-	roomSvc := room.NewService(registry, nil, func(campusID string) (googleworkspace.WorkspaceClient, bool) {
+	roomSvc := room.NewService(registry, closureRepo, func(campusID string) (googleworkspace.WorkspaceClient, bool) {
 		c, ok := clientsByCampus[campusID]
 		return c, ok
 	})
 
+	refresher := &managerMetadataRefresher{ctx: rootCtx, mgr: mgr}
+
 	router := httpapi.NewRouter(httpapi.RouterOptions{
-		Version:        version,
-		Logger:         logger,
-		CampusResolver: campusRepo,
-		RoomService:    roomSvc,
-		AdminAPIKeys:   cfg.AdminAPIKeys,
-		RateLimitRPS:   cfg.RateLimitRPS,
-		RateLimitBurst: cfg.RateLimitBurst,
+		Version:           version,
+		Logger:            logger,
+		CampusResolver:    campusRepo,
+		RoomService:       roomSvc,
+		ClosureService:    closureSvc,
+		OverrideStore:     overrideRepo,
+		MetadataRefresher: refresher,
+		AdminAPIKeys:      cfg.AdminAPIKeys,
+		RateLimitRPS:      cfg.RateLimitRPS,
+		RateLimitBurst:    cfg.RateLimitBurst,
 	})
 
 	addr := fmt.Sprintf(":%d", cfg.AppPort)
@@ -160,4 +168,19 @@ func run() error {
 	mgr.Wait()
 	logger.Info("graceful shutdown complete")
 	return nil
+}
+
+type managerMetadataRefresher struct {
+	ctx context.Context
+	mgr *syncer.Manager
+}
+
+func (r *managerMetadataRefresher) TriggerMetadataRefresh(campusID string) {
+	s, ok := r.mgr.SyncerFor(campusID)
+	if !ok {
+		return
+	}
+	go func() {
+		_ = s.RefreshMetadata(r.ctx)
+	}()
 }
