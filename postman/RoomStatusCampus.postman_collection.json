@@ -1,0 +1,70 @@
+{
+  "info": {
+    "name": "RoomStatusCampus API",
+    "description": "Mandatory /api/v1 endpoints for JVSI campus display screens (multi-campus ready).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080/api/v1"
+    },
+    {
+      "key": "room_code",
+      "value": "AMPHI-A"
+    },
+    {
+      "key": "admin_api_key",
+      "value": "change-me-admin-key"
+    }
+  ],
+  "item": [
+    {
+      "name": "Mandatory JVSI Contract",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "GET Buildings",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/buildings"
+          }
+        },
+        {
+          "name": "GET Rooms (All)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms"
+          }
+        },
+        {
+          "name": "GET Rooms (Filtered & Sorted)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms?building=BAT-A&status=available&sort=capacity&order=desc"
+          }
+        },
+        {
+          "name": "GET Room Detail",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms/{{room_code}}"
+          }
+        },
+        {
+          "name": "GET Room Schedule (Period)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms/{{room_code}}/schedule?start=2025-01-23&end=2025-01-24"
+          }
+        }
+      ]
+    }
+  ]
+}
