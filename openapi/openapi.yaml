@@ -7,9 +7,13 @@ info:
     with a mandatory two-tier in-memory snapshot cache, multi-campus support, administrative closures,
     metadata overrides, advanced interval search, and alternative-room suggestions.
 
-    All `/api/v1` mandatory endpoints strictly preserve the JVSI display-screen interface contract.
-    Multi-campus consumers may pass `?campus=<slug>` or `X-Campus: <slug>`; omitting both resolves
-    the default campus transparently.
+    ### Quickstart & Authentication
+    - **JVSI Display Screens (Public — No Authentication Required):**
+      All read endpoints (`/buildings`, `/rooms`, `/rooms/{code}`, `/rooms/{code}/schedule`, `/rooms/find-available`, `/rooms/{code}/alternatives`, and `/health`) are publicly accessible and require **no API key**.
+      Omitting `?campus=` / `X-Campus` automatically resolves the default campus.
+    - **Admin Endpoints (`/admin/closures`, `/admin/overrides` — API Key Required):**
+      Protected by `ADMIN_API_KEYS` (requests without a valid key return `401 UNAUTHORIZED`).
+      To test admin endpoints in Swagger UI, click **Authorize** (top right) and enter your configured admin key under **`ApiKeyAuth`** (`X-API-Key` header) or **`BearerAuth`** (`Authorization: Bearer <key>`).
 
 servers:
   - url: http://localhost:8080/api/v1
@@ -444,9 +448,11 @@ components:
       type: apiKey
       in: header
       name: X-API-Key
+      description: "Admin API key configured via ADMIN_API_KEYS (required only for /api/v1/admin/* endpoints; not needed for JVSI read endpoints)."
     BearerAuth:
       type: http
       scheme: bearer
+      description: "Alternative to X-API-Key — pass the same admin API key as `Authorization: Bearer <key>` for /api/v1/admin/* endpoints."
 
   parameters:
     CampusQuery:
