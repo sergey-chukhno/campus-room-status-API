@@ -65,6 +65,11 @@ func NewRouter(opts RouterOptions) http.Handler {
 	r.NotFound(notFoundHandler(nowFn))
 	r.MethodNotAllowed(methodNotAllowedHandler(nowFn))
 
+	// OpenAPI specification and interactive Swagger UI (accessible without campus/auth)
+	r.Get("/openapi.yaml", serveOpenAPISpec)
+	r.Get("/docs", serveSwaggerUI)
+	r.Get("/docs/", serveSwaggerUI)
+
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(CampusMiddleware(opts.CampusResolver, nowFn))
 
