@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "RoomStatusCampus API",
-    "description": "Mandatory /api/v1 endpoints for JVSI campus display screens (multi-campus ready).",
+    "description": "Mandatory /api/v1 endpoints for JVSI campus display screens plus advanced search, alternatives, closures, and admin metadata overrides.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -61,7 +61,81 @@
           "name": "GET Room Schedule (Period)",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/rooms/{{room_code}}/schedule?start=2025-01-23&end=2025-01-24"
+            "url": "{{base_url}}/rooms/{{room_code}}/schedule?start=2026-12-03&end=2026-12-04"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Advanced Search & Alternatives",
+      "item": [
+        {
+          "name": "GET Find Available Rooms",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms/find-available?duration=2h&capacity_min=20&type=TP"
+          }
+        },
+        {
+          "name": "GET Alternative Rooms",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/rooms/{{room_code}}/alternatives?limit=5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin (Closures & Overrides)",
+      "item": [
+        {
+          "name": "POST Create Closure",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scope_type\": \"room\",\n  \"target_code\": \"LAB-INFO-1\",\n  \"starts_at\": \"2026-12-03T14:00:00Z\",\n  \"ends_at\": \"2026-12-03T20:00:00Z\",\n  \"reason\": \"Maintenance projecteur\"\n}"
+            },
+            "url": "{{base_url}}/admin/closures"
+          }
+        },
+        {
+          "name": "GET List Closures",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "url": "{{base_url}}/admin/closures"
+          }
+        },
+        {
+          "name": "PUT Upsert Metadata Override",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entity_type\": \"room\",\n  \"external_key\": \"amphi-a@fake.campus.local\",\n  \"code_override\": \"AMPHI-A\",\n  \"type_override\": \"Cours magistral\"\n}"
+            },
+            "url": "{{base_url}}/admin/overrides"
+          }
+        },
+        {
+          "name": "GET List Metadata Overrides",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "url": "{{base_url}}/admin/overrides"
           }
         }
       ]

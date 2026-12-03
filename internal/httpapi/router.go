@@ -7,19 +7,23 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
 
 // RouterOptions configures the HTTP API router and middleware stack.
 type RouterOptions struct {
-	Version        string
-	Logger         *slog.Logger
-	CampusResolver CampusResolver
-	RoomService    *room.Service
-	AdminAPIKeys   []string
-	RateLimitRPS   float64
-	RateLimitBurst int
-	NowFn          func() time.Time
+	Version           string
+	Logger            *slog.Logger
+	CampusResolver    CampusResolver
+	RoomService       *room.Service
+	ClosureService    *closure.Service
+	OverrideStore     OverrideStore
+	MetadataRefresher MetadataRefresher
+	AdminAPIKeys      []string
+	RateLimitRPS      float64
+	RateLimitBurst    int
+	NowFn             func() time.Time
 }
 
 // NewRouter builds the chi router with all mandatory /api/v1 endpoints and middleware.
@@ -42,9 +46,12 @@ func NewRouter(opts RouterOptions) http.Handler {
 	}
 
 	h := &handlers{
-		rooms:   opts.RoomService,
-		version: opts.Version,
-		nowFn:   nowFn,
+		rooms:     opts.RoomService,
+		closures:  opts.ClosureService,
+		overrides: opts.OverrideStore,
+		refresher: opts.MetadataRefresher,
+		version:   opts.Version,
+		nowFn:     nowFn,
 	}
 
 	limiter := NewIPRateLimiter(rps, burst)
@@ -64,9 +71,22 @@ func NewRouter(opts RouterOptions) http.Handler {
 		// Mandatory JVSI endpoints
 		v1.Get("/buildings", h.listBuildings)
 		v1.Get("/rooms", h.listRooms)
+		v1.Get("/rooms/find-available", h.findAvailableRooms)
 		v1.Get("/rooms/{code}", h.getRoom)
 		v1.Get("/rooms/{code}/schedule", h.getRoomSchedule)
+		v1.Get("/rooms/{code}/alternatives", h.suggestAlternatives)
 		v1.Get("/health", h.health)
+
+		// Admin-protected endpoints (closures & optional metadata overrides)
+		v1.Route("/admin", func(admin chi.Router) {
+			admin.Use(AdminAuthMiddleware(opts.AdminAPIKeys, nowFn))
+			admin.Post("/closures", h.createClosure)
+			admin.Get("/closures", h.listClosures)
+			admin.Delete("/closures/{id}", h.deleteClosure)
+			admin.Put("/overrides", h.upsertOverride)
+			admin.Get("/overrides", h.listOverrides)
+			admin.Delete("/overrides/{id}", h.deleteOverride)
+		})
 	})
 
 	return r
