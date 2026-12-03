@@ -127,6 +127,11 @@ func TestLoadFromLookup_ValidationErrors(t *testing.T) {
 			},
 			wantErrPart: "WEBHOOK_ALLOW_HTTP_DEV cannot be enabled when APP_ENV=production",
 		},
+		{
+			name:        "invalid GOOGLE_HYBRID_CALENDARS entry",
+			mutate:      func(m map[string]string) { m["GOOGLE_HYBRID_CALENDARS"] = "AMPHI-A-no-equals" },
+			wantErrPart: "GOOGLE_HYBRID_CALENDARS invalid entry",
+		},
 	}
 
 	for _, tc := range tests {
