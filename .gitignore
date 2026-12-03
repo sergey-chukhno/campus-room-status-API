@@ -8,11 +8,12 @@
 *.pem
 *.key
 
-# Original assignment & AI instruction files (local reference only)
+# Original assignment, AI instructions & local milestone sign-off reports
 Campus Room Status (1).pdf
 Campus Room Status (1) (1).md
 RULES.md
 docs/ANTIGRAVITY-MASTER-PROMPT.md
+docs/final-reports/
 
 # Go build & test artifacts
 /bin/
