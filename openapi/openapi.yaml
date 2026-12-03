@@ -1,0 +1,916 @@
+openapi: 3.0.3
+info:
+  title: RoomStatusCampus API
+  version: 1.0.0
+  description: |
+    Live campus room availability API backed by Google Workspace (Admin SDK Directory API + Calendar API)
+    with a mandatory two-tier in-memory snapshot cache, multi-campus support, administrative closures,
+    metadata overrides, advanced interval search, and alternative-room suggestions.
+
+    All `/api/v1` mandatory endpoints strictly preserve the JVSI display-screen interface contract.
+    Multi-campus consumers may pass `?campus=<slug>` or `X-Campus: <slug>`; omitting both resolves
+    the default campus transparently.
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development server
+
+tags:
+  - name: Mandatory JVSI Contract
+    description: Required /api/v1 endpoints consumed by JVSI campus display screens.
+  - name: Search & Alternatives
+    description: Advanced interval availability search and deterministic alternative-room suggestions.
+  - name: Admin — Closures
+    description: Administrative room and building maintenance closures (protected by API key).
+  - name: Admin — Overrides
+    description: Optional per-campus metadata overrides for Google Workspace buildings/rooms (protected by API key).
+
+paths:
+  /buildings:
+    get:
+      tags: [Mandatory JVSI Contract]
+      summary: List campus buildings
+      description: Returns all dynamically discovered campus buildings from the in-memory metadata snapshot.
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      responses:
+        '200':
+          description: Buildings retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuildingsResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /rooms:
+    get:
+      tags: [Mandatory JVSI Contract]
+      summary: List rooms with current availability status
+      description: |
+        Returns all campus rooms evaluated against cached Google Calendar events and active administrative closures.
+        Supports all 7 mandatory optional filters and sorting parameters.
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: building
+          in: query
+          description: Filter by building ID (e.g. BAT-A)
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: Filter by room type (e.g. TP, Cours magistral)
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter by live room status
+          schema:
+            $ref: '#/components/schemas/RoomStatus'
+        - name: capacity_min
+          in: query
+          description: Minimum room capacity (>= 0)
+          schema:
+            type: integer
+            minimum: 0
+        - name: capacity_max
+          in: query
+          description: Maximum room capacity (>= capacity_min)
+          schema:
+            type: integer
+            minimum: 0
+        - name: sort
+          in: query
+          description: Sort field
+          schema:
+            type: string
+            enum: [name, capacity, status]
+        - name: order
+          in: query
+          description: Sort direction
+          schema:
+            type: string
+            enum: [asc, desc]
+      responses:
+        '200':
+          description: Rooms retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomsListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /rooms/find-available:
+    get:
+      tags: [Search & Alternatives]
+      summary: Find rooms available for an entire requested interval
+      description: |
+        Returns rooms matching capacity, type, and building criteria that are free for the entire
+        requested `[start, start + duration)` window across both Google Calendar events and closures.
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: date
+          in: query
+          description: Target date (YYYY-MM-DD in campus timezone; defaults to today)
+          schema:
+            type: string
+            format: date
+        - name: start
+          in: query
+          description: Start time (`HH:MM` in campus timezone or RFC3339 timestamp; defaults to now)
+          schema:
+            type: string
+        - name: duration
+          in: query
+          required: true
+          description: Requested duration (Go duration string between 15m and 12h, e.g. `30m`, `2h`)
+          schema:
+            type: string
+            example: 2h
+        - name: capacity_min
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: building
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Available rooms found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindAvailableResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /rooms/{code}:
+    get:
+      tags: [Mandatory JVSI Contract]
+      summary: Get room details and today's schedule
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - $ref: '#/components/parameters/RoomCodePath'
+      responses:
+        '200':
+          description: Room detail retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDetailResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /rooms/{code}/schedule:
+    get:
+      tags: [Mandatory JVSI Contract]
+      summary: Get room schedule over a date period
+      description: |
+        Returns all non-cancelled events for a room over the inclusive date range `[start, end]`
+        (maximum 31 days). Served directly from RAM when covered by the 7-day EventsSnapshot;
+        falls back to a bounded Google Calendar fetch when outside the cached window.
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - $ref: '#/components/parameters/RoomCodePath'
+        - name: start
+          in: query
+          required: true
+          description: Start date (YYYY-MM-DD)
+          schema:
+            type: string
+            format: date
+            example: '2026-12-03'
+        - name: end
+          in: query
+          required: true
+          description: End date inclusive (YYYY-MM-DD, max 31 days after start)
+          schema:
+            type: string
+            format: date
+            example: '2026-12-04'
+      responses:
+        '200':
+          description: Room schedule retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomScheduleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /rooms/{code}/alternatives:
+    get:
+      tags: [Search & Alternatives]
+      summary: Suggest available alternative rooms
+      description: |
+        Returns currently available rooms ranked deterministically against the target room:
+        same building (+100), sufficient capacity (+50), compatible type (+30), closest capacity tie-breaker.
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - $ref: '#/components/parameters/RoomCodePath'
+        - name: limit
+          in: query
+          description: Maximum number of alternatives (1–20, default 5)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 5
+      responses:
+        '200':
+          description: Alternative rooms suggested successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlternativesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /health:
+    get:
+      tags: [Mandatory JVSI Contract]
+      summary: Application and Google Workspace connectivity health
+      description: |
+        Returns cached connectivity and synchronization status without calling Google APIs.
+        Returns `200` for `healthy` and `degraded` (stale cache active), and `503` for `unhealthy` (cold-start empty cache).
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      responses:
+        '200':
+          description: Application is healthy or serving degraded stale cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Application is unhealthy (initial cache not yet loaded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /admin/closures:
+    get:
+      tags: [Admin — Closures]
+      summary: List administrative closures for the campus
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      responses:
+        '200':
+          description: Closures listed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClosuresListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Admin — Closures]
+      summary: Create an administrative room or building closure
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateClosureRequest'
+      responses:
+        '201':
+          description: Closure created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Closure'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Overlapping closure already exists for target
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /admin/closures/{id}:
+    delete:
+      tags: [Admin — Closures]
+      summary: Delete an administrative closure
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Closure deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/overrides:
+    get:
+      tags: [Admin — Overrides]
+      summary: List optional metadata overrides for the campus
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      responses:
+        '200':
+          description: Overrides listed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverridesListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [Admin — Overrides]
+      summary: Upsert a building or room metadata override
+      description: Upserts an override row and triggers an asynchronous metadata cache refresh.
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertOverrideRequest'
+      responses:
+        '200':
+          description: Override saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetadataOverride'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/overrides/{id}:
+    delete:
+      tags: [Admin — Overrides]
+      summary: Delete a metadata override
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Override deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    CampusQuery:
+      name: campus
+      in: query
+      required: false
+      description: Optional campus slug (defaults to the primary campus when omitted)
+      schema:
+        type: string
+        example: default
+    CampusHeader:
+      name: X-Campus
+      in: header
+      required: false
+      description: Optional campus slug header (overridden by `?campus=` if both are supplied)
+      schema:
+        type: string
+    RoomCodePath:
+      name: code
+      in: path
+      required: true
+      description: Room code (e.g. AMPHI-A)
+      schema:
+        type: string
+        example: AMPHI-A
+
+  responses:
+    BadRequest:
+      description: Invalid query parameters or JSON payload
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing or invalid admin API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Campus, building, room, or endpoint not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Per-IP rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailable:
+      description: Initial cache not ready or Google service unavailable for uncached schedule
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    RoomStatus:
+      type: string
+      enum: [available, occupied, upcoming, maintenance]
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, timestamp]
+          properties:
+            code:
+              type: string
+              example: ROOM_NOT_FOUND
+            message:
+              type: string
+              example: The requested room does not exist
+            timestamp:
+              type: string
+              format: date-time
+
+    Building:
+      type: object
+      required: [id, name, address, floors]
+      properties:
+        id:
+          type: string
+          example: BAT-A
+        name:
+          type: string
+          example: Bâtiment A - Informatique
+        address:
+          type: string
+          example: 10 rue de l'Innovation
+        floors:
+          type: array
+          items:
+            type: string
+          example: ['RDC', '1', '2']
+
+    BuildingRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          example: BAT-A
+        name:
+          type: string
+          example: Bâtiment A - Informatique
+
+    Event:
+      type: object
+      required: [title, start, end, organizer]
+      properties:
+        title:
+          type: string
+          example: Cours Architecture Logicielle
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        organizer:
+          type: string
+          example: M. Dupont
+
+    RoomSummary:
+      type: object
+      required: [code, name, building, floor, capacity, type, status, current_event, next_event]
+      properties:
+        code:
+          type: string
+          example: AMPHI-A
+        name:
+          type: string
+          example: Amphithéâtre A
+        building:
+          $ref: '#/components/schemas/BuildingRef'
+        floor:
+          type: string
+          example: '1'
+        capacity:
+          type: integer
+          example: 150
+        type:
+          type: string
+          example: Cours magistral
+        status:
+          $ref: '#/components/schemas/RoomStatus'
+        current_event:
+          allOf:
+            - $ref: '#/components/schemas/Event'
+          nullable: true
+        next_event:
+          allOf:
+            - $ref: '#/components/schemas/Event'
+          nullable: true
+
+    RoomDetail:
+      allOf:
+        - $ref: '#/components/schemas/RoomSummary'
+        - type: object
+          required: [schedule_today]
+          properties:
+            schedule_today:
+              type: array
+              items:
+                $ref: '#/components/schemas/Event'
+
+    BuildingsResponse:
+      type: object
+      required: [timestamp, buildings]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        buildings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Building'
+
+    RoomsListResponse:
+      type: object
+      required: [timestamp, filters, count, rooms]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        filters:
+          type: object
+          additionalProperties: true
+        count:
+          type: integer
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomSummary'
+
+    RoomDetailResponse:
+      type: object
+      required: [timestamp, room]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        room:
+          $ref: '#/components/schemas/RoomDetail'
+
+    RoomScheduleResponse:
+      type: object
+      required: [room_code, period, events]
+      properties:
+        room_code:
+          type: string
+        period:
+          type: object
+          required: [start, end]
+          properties:
+            start:
+              type: string
+            end:
+              type: string
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - version
+        - google_admin_api_connected
+        - google_calendar_api_connected
+        - last_sync
+        - response_time_ms
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+        version:
+          type: string
+          example: 1.0.0
+        google_admin_api_connected:
+          type: boolean
+        google_calendar_api_connected:
+          type: boolean
+        last_sync:
+          type: string
+          format: date-time
+          nullable: true
+        response_time_ms:
+          type: integer
+
+    AvailableRoom:
+      type: object
+      required: [code, name, building, floor, capacity, type]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        building:
+          $ref: '#/components/schemas/BuildingRef'
+        floor:
+          type: string
+        capacity:
+          type: integer
+        type:
+          type: string
+
+    FindAvailableResponse:
+      type: object
+      required: [timestamp, period, count, rooms]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        period:
+          type: object
+          required: [start, end]
+          properties:
+            start:
+              type: string
+              format: date-time
+            end:
+              type: string
+              format: date-time
+        count:
+          type: integer
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvailableRoom'
+
+    AlternativeSuggestion:
+      type: object
+      required: [room, score, match_reasons]
+      properties:
+        room:
+          $ref: '#/components/schemas/AvailableRoom'
+        score:
+          type: integer
+        match_reasons:
+          type: array
+          items:
+            type: string
+          example: [same_building, sufficient_capacity, compatible_type]
+
+    AlternativesResponse:
+      type: object
+      required: [timestamp, target_room, count, alternatives]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        target_room:
+          type: string
+        count:
+          type: integer
+        alternatives:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlternativeSuggestion'
+
+    CreateClosureRequest:
+      type: object
+      required: [scope_type, target_code, starts_at, ends_at]
+      properties:
+        scope_type:
+          type: string
+          enum: [room, building]
+        target_code:
+          type: string
+          example: LAB-INFO-1
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          maxLength: 500
+        created_by:
+          type: string
+
+    Closure:
+      type: object
+      required: [id, scope_type, target_code, starts_at, ends_at, reason, created_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope_type:
+          type: string
+          enum: [room, building]
+        target_code:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ClosuresListResponse:
+      type: object
+      required: [timestamp, count, closures]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        count:
+          type: integer
+        closures:
+          type: array
+          items:
+            $ref: '#/components/schemas/Closure'
+
+    UpsertOverrideRequest:
+      type: object
+      required: [entity_type, external_key]
+      properties:
+        entity_type:
+          type: string
+          enum: [building, room]
+        external_key:
+          type: string
+          example: amphi-a@fake.campus.local
+        code_override:
+          type: string
+          nullable: true
+        name_override:
+          type: string
+          nullable: true
+        address_override:
+          type: string
+          nullable: true
+        floors_override:
+          type: array
+          items:
+            type: string
+        building_code_override:
+          type: string
+          nullable: true
+        floor_override:
+          type: string
+          nullable: true
+        type_override:
+          type: string
+          nullable: true
+
+    MetadataOverride:
+      type: object
+      required: [id, entity_type, external_key, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        entity_type:
+          type: string
+          enum: [building, room]
+        external_key:
+          type: string
+        code_override:
+          type: string
+        name_override:
+          type: string
+        address_override:
+          type: string
+        floors_override:
+          type: array
+          items:
+            type: string
+        building_code_override:
+          type: string
+        floor_override:
+          type: string
+        type_override:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    OverridesListResponse:
+      type: object
+      required: [timestamp, count, overrides]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        count:
+          type: integer
+        overrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetadataOverride'
