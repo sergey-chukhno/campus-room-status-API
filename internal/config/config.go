@@ -38,6 +38,7 @@ type Config struct {
 	GoogleCredentialsPath     string
 	GoogleDelegatedAdminEmail string
 	GoogleCustomerID          string
+	GoogleHybridCalendars     map[string]string
 
 	CacheMetadataTTL time.Duration
 	CacheEventsTTL   time.Duration
@@ -139,6 +140,25 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		}
 	default:
 		errs = append(errs, fmt.Errorf("GOOGLE_PROVIDER_MODE must be one of fake, hybrid, google; got %q", cfg.GoogleProviderMode))
+	}
+
+	// GOOGLE_HYBRID_CALENDARS (optional CODE=calendarId comma-separated pairs)
+	cfg.GoogleHybridCalendars = make(map[string]string)
+	if rawHybrid := getString("GOOGLE_HYBRID_CALENDARS", ""); rawHybrid != "" {
+		for _, pair := range strings.Split(rawHybrid, ",") {
+			pair = strings.TrimSpace(pair)
+			if pair == "" {
+				continue
+			}
+			code, calID, ok := strings.Cut(pair, "=")
+			code = strings.TrimSpace(code)
+			calID = strings.TrimSpace(calID)
+			if !ok || code == "" || calID == "" {
+				errs = append(errs, fmt.Errorf("GOOGLE_HYBRID_CALENDARS invalid entry %q; expected ROOM_CODE=calendar_id", pair))
+				continue
+			}
+			cfg.GoogleHybridCalendars[code] = calID
+		}
 	}
 
 	// CACHE_METADATA_TTL (>= 1h)
