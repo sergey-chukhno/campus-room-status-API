@@ -136,3 +136,29 @@ type HealthStatus struct {
 	LastSync                   *time.Time
 	ResponseTimeMS             int64
 }
+
+// OverrideEntityType defines whether a metadata override applies to a building or a room.
+type OverrideEntityType string
+
+const (
+	OverrideEntityBuilding OverrideEntityType = "building"
+	OverrideEntityRoom     OverrideEntityType = "room"
+)
+
+// MetadataOverride represents an optional per-campus override for Google Workspace
+// building or room metadata when Workspace fields are missing or opaque.
+type MetadataOverride struct {
+	ID                   string
+	CampusID             string
+	EntityType           OverrideEntityType
+	ExternalKey          string
+	CodeOverride         *string
+	NameOverride         *string
+	AddressOverride      *string
+	FloorsOverride       []string
+	BuildingCodeOverride *string
+	FloorOverride        *string
+	TypeOverride         *string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
