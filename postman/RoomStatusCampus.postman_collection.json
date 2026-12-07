@@ -139,6 +139,46 @@
           }
         }
       ]
+    },
+    {
+      "name": "Analytics & Reporting (M4)",
+      "item": [
+        {
+          "name": "GET Occupancy Statistics (Last 7 Days)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/analytics/occupancy"
+          }
+        },
+        {
+          "name": "GET Occupancy Statistics (Filtered by Building)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/analytics/occupancy?from=2026-11-01&to=2026-12-07&building=BAT-A"
+          }
+        },
+        {
+          "name": "GET Explainable Availability Prediction",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/analytics/predictions?room=AMPHI-A&day_of_week=2&hour=14&weeks=6"
+          }
+        },
+        {
+          "name": "GET Export Occupancy Report (CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/analytics/report?format=csv"
+          }
+        },
+        {
+          "name": "GET Export Occupancy Report (PDF)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/analytics/report?format=pdf"
+          }
+        }
+      ]
     }
   ]
 }

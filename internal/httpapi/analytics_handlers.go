@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -233,6 +235,82 @@ func (h *handlers) getAvailabilityPrediction(w http.ResponseWriter, r *http.Requ
 		Confidence:              res.Confidence,
 		Explanation:             res.Explanation,
 	})
+}
+
+func (h *handlers) exportOccupancyReport(w http.ResponseWriter, r *http.Request) {
+	if h.analytics == nil {
+		writeError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Analytics service is not configured", h.nowFn())
+		return
+	}
+
+	campus, _ := campusFromContext(r.Context())
+	loc := loadCampusLocation(campus.Timezone)
+	q := r.URL.Query()
+
+	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "pdf" {
+		writeError(w, http.StatusBadRequest, "INVALID_PARAMETERS", "format must be 'csv' or 'pdf'", h.nowFn())
+		return
+	}
+
+	req := analytics.OccupancyRequest{
+		BuildingCode: strings.TrimSpace(q.Get("building")),
+		RoomCode:     strings.TrimSpace(q.Get("room")),
+	}
+	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
+		t, err := parseAnalyticsTime(rawFrom, loc, false)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_PARAMETERS", "from must be YYYY-MM-DD or RFC3339", h.nowFn())
+			return
+		}
+		req.From = &t
+	}
+	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
+		t, err := parseAnalyticsTime(rawTo, loc, true)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_PARAMETERS", "to must be YYYY-MM-DD or RFC3339", h.nowFn())
+			return
+		}
+		req.To = &t
+	}
+
+	report, err := h.analytics.GetOccupancyStats(r.Context(), campus, req)
+	if err != nil {
+		writeDomainError(w, err, h.nowFn())
+		return
+	}
+
+	var buf bytes.Buffer
+	var contentType string
+	switch format {
+	case "csv":
+		if err := analytics.RenderCSV(&buf, campus, report); err != nil {
+			writeDomainError(w, err, h.nowFn())
+			return
+		}
+		contentType = "text/csv; charset=utf-8"
+	case "pdf":
+		if err := analytics.RenderPDF(&buf, campus, report); err != nil {
+			writeDomainError(w, err, h.nowFn())
+			return
+		}
+		contentType = "application/pdf"
+	}
+
+	filename := fmt.Sprintf(
+		"occupancy-report-%s-%s-to-%s.%s",
+		campus.Slug,
+		report.From.UTC().Format("2006-01-02"),
+		report.To.UTC().Format("2006-01-02"),
+		format,
+	)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func toSummaryDTO(s analytics.OccupancySummary) occupancySummaryDTO {

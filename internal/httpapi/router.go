@@ -88,6 +88,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 		// Analytics & explainable prediction endpoints (read-only, zero PII)
 		v1.Get("/analytics/occupancy", h.getOccupancyStats)
 		v1.Get("/analytics/predictions", h.getAvailabilityPrediction)
+		v1.Get("/analytics/report", h.exportOccupancyReport)
 
 		// Admin-protected endpoints (closures & optional metadata overrides)
 		v1.Route("/admin", func(admin chi.Router) {
