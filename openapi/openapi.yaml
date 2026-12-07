@@ -24,6 +24,8 @@ tags:
     description: Required /api/v1 endpoints consumed by JVSI campus display screens.
   - name: Search & Alternatives
     description: Advanced interval availability search and deterministic alternative-room suggestions.
+  - name: Analytics & Reporting
+    description: Historical occupancy statistics, explainable availability predictions, and CSV/PDF report export (bounded to 90 days, zero PII).
   - name: Admin — Closures
     description: Administrative room and building maintenance closures (protected by API key).
   - name: Admin — Overrides
@@ -441,6 +443,158 @@ paths:
           description: Override deleted
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /analytics/occupancy:
+    get:
+      tags: [Analytics & Reporting]
+      summary: Historical occupancy statistics
+      description: "Returns bounded (max 90 days, default 7 days) occupancy statistics computed via a single-pass SQL GROUPING SETS query across overall summary, room, building, hour of day, and day of week."
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: from
+          in: query
+          description: "Start date (YYYY-MM-DD in campus timezone) or RFC3339 timestamp. Defaults to 7 days before 'to'."
+          schema:
+            type: string
+            example: "2026-12-01"
+        - name: to
+          in: query
+          description: "End date (YYYY-MM-DD inclusive in campus timezone) or RFC3339 timestamp. Defaults to current time."
+          schema:
+            type: string
+            example: "2026-12-07"
+        - name: building
+          in: query
+          description: Optional building code filter (e.g. BAT-A)
+          schema:
+            type: string
+        - name: room
+          in: query
+          description: Optional room code filter (e.g. AMPHI-A)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Occupancy statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OccupancyStatsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /analytics/predictions:
+    get:
+      tags: [Analytics & Reporting]
+      summary: Explainable historical availability prediction
+      description: "Computes transparent historical free-rate probability for a room at a given weekday and hour over the last 1-12 weeks (default 6), with honest sample-count confidence tiers (low < 4, medium 4-11, high >= 12) and a plain-language explanation."
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: room
+          in: query
+          required: true
+          description: Room code to analyze (e.g. AMPHI-A)
+          schema:
+            type: string
+            example: AMPHI-A
+        - name: day_of_week
+          in: query
+          description: "Weekday (0=Sunday .. 6=Saturday). Defaults to current campus-local weekday."
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 6
+            example: 2
+        - name: hour
+          in: query
+          description: "Campus-local hour of day (0-23). Defaults to current campus-local hour."
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 23
+            example: 14
+        - name: weeks
+          in: query
+          description: "Lookback window in weeks (1-12, default 6)."
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+            default: 6
+      responses:
+        '200':
+          description: Availability prediction computed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PredictionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /analytics/report:
+    get:
+      tags: [Analytics & Reporting]
+      summary: Export occupancy report (CSV or PDF)
+      description: "Downloads the bounded occupancy statistics report (max 90 days) as a flat, spreadsheet-safe CSV file or an executive A4 PDF report."
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: format
+          in: query
+          description: "Export format ('csv' or 'pdf', defaults to 'csv')."
+          schema:
+            type: string
+            enum: [csv, pdf]
+            default: csv
+        - name: from
+          in: query
+          description: "Start date (YYYY-MM-DD) or RFC3339 timestamp."
+          schema:
+            type: string
+            example: "2026-12-01"
+        - name: to
+          in: query
+          description: "End date (YYYY-MM-DD inclusive) or RFC3339 timestamp."
+          schema:
+            type: string
+            example: "2026-12-07"
+        - name: building
+          in: query
+          description: Optional building code filter
+          schema:
+            type: string
+        - name: room
+          in: query
+          description: Optional room code filter
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Report generated successfully
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
 components:
   securitySchemes:
@@ -920,3 +1074,157 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MetadataOverride'
+
+    OccupancySummary:
+      type: object
+      required: [total_observations, available_count, occupied_count, upcoming_count, maintenance_count, occupancy_rate]
+      properties:
+        total_observations:
+          type: integer
+        available_count:
+          type: integer
+        occupied_count:
+          type: integer
+        upcoming_count:
+          type: integer
+        maintenance_count:
+          type: integer
+        occupancy_rate:
+          type: number
+          format: double
+          example: 0.625
+
+    RoomOccupancyStat:
+      allOf:
+        - type: object
+          required: [room_code, building_code]
+          properties:
+            room_code:
+              type: string
+            building_code:
+              type: string
+        - $ref: '#/components/schemas/OccupancySummary'
+
+    BuildingOccupancyStat:
+      allOf:
+        - type: object
+          required: [building_code]
+          properties:
+            building_code:
+              type: string
+        - $ref: '#/components/schemas/OccupancySummary'
+
+    HourOccupancyStat:
+      allOf:
+        - type: object
+          required: [slot_hour]
+          properties:
+            slot_hour:
+              type: integer
+              minimum: 0
+              maximum: 23
+        - $ref: '#/components/schemas/OccupancySummary'
+
+    WeekdayOccupancyStat:
+      allOf:
+        - type: object
+          required: [day_of_week, day_name]
+          properties:
+            day_of_week:
+              type: integer
+              minimum: 0
+              maximum: 6
+            day_name:
+              type: string
+              example: Monday
+        - $ref: '#/components/schemas/OccupancySummary'
+
+    OccupancyStatsResponse:
+      type: object
+      required: [timestamp, campus, from, to, filters, summary, by_room, by_building, by_hour, by_day_of_week]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        campus:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        filters:
+          type: object
+          additionalProperties: true
+        summary:
+          $ref: '#/components/schemas/OccupancySummary'
+        by_room:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomOccupancyStat'
+        by_building:
+          type: array
+          items:
+            $ref: '#/components/schemas/BuildingOccupancyStat'
+        by_hour:
+          type: array
+          items:
+            $ref: '#/components/schemas/HourOccupancyStat'
+        by_day_of_week:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeekdayOccupancyStat'
+
+    PredictionCounts:
+      type: object
+      required: [available, occupied, upcoming, maintenance]
+      properties:
+        available:
+          type: integer
+        occupied:
+          type: integer
+        upcoming:
+          type: integer
+        maintenance:
+          type: integer
+
+    PredictionResponse:
+      type: object
+      required: [timestamp, campus, room_code, day_of_week, day_name, hour, weeks_analyzed, sample_count, free_count, counts, availability_probability, confidence, explanation]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        campus:
+          type: string
+        room_code:
+          type: string
+        day_of_week:
+          type: integer
+          minimum: 0
+          maximum: 6
+        day_name:
+          type: string
+        hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+        weeks_analyzed:
+          type: integer
+        sample_count:
+          type: integer
+        free_count:
+          type: integer
+        counts:
+          $ref: '#/components/schemas/PredictionCounts'
+        availability_probability:
+          type: number
+          format: double
+          nullable: true
+          example: 0.8333
+        confidence:
+          type: string
+          enum: [low, medium, high]
+        explanation:
+          type: string

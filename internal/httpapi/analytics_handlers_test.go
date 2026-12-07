@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +156,68 @@ func TestAnalyticsHandlers_Predictions(t *testing.T) {
 	}
 	if zeroResp.AvailabilityProbability != nil || zeroResp.Confidence != "low" {
 		t.Errorf("expected nil probability & low confidence, got %+v", zeroResp)
+	}
+}
+
+func TestAnalyticsHandlers_ExportReport(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	reader := &fakeAnalyticsReader{
+		agg: domain.OccupancyAggregates{
+			Summary: domain.StatusCounts{Total: 4, Available: 2, Occupied: 2},
+			ByRoom: []domain.RoomOccupancyRow{
+				{RoomCode: "AMPHI-A", BuildingCode: "BAT-A", Counts: domain.StatusCounts{Total: 4, Available: 2, Occupied: 2}},
+			},
+			ByBuilding: []domain.BuildingOccupancyRow{
+				{BuildingCode: "BAT-A", Counts: domain.StatusCounts{Total: 4, Available: 2, Occupied: 2}},
+			},
+		},
+	}
+	router := newTestAnalyticsRouter(reader, now)
+
+	// 1. CSV export (default format)
+	reqCSV := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/report?format=csv&from=2026-12-01&to=2026-12-07", nil)
+	recCSV := httptest.NewRecorder()
+	router.ServeHTTP(recCSV, reqCSV)
+	if recCSV.Code != http.StatusOK {
+		t.Fatalf("CSV report status = %d, want 200", recCSV.Code)
+	}
+	if ct := recCSV.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Errorf("CSV Content-Type = %q, want text/csv", ct)
+	}
+	if cd := recCSV.Header().Get("Content-Disposition"); !strings.Contains(cd, ".csv") {
+		t.Errorf("CSV Content-Disposition = %q, want .csv filename", cd)
+	}
+	if !strings.Contains(recCSV.Body.String(), "AMPHI-A") {
+		t.Errorf("CSV body missing AMPHI-A row")
+	}
+
+	// 2. PDF export
+	reqPDF := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/report?format=pdf&from=2026-12-01&to=2026-12-07", nil)
+	recPDF := httptest.NewRecorder()
+	router.ServeHTTP(recPDF, reqPDF)
+	if recPDF.Code != http.StatusOK {
+		t.Fatalf("PDF report status = %d, want 200", recPDF.Code)
+	}
+	if ct := recPDF.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("PDF Content-Type = %q, want application/pdf", ct)
+	}
+	if !bytes.HasPrefix(recPDF.Body.Bytes(), []byte("%PDF-")) {
+		t.Errorf("PDF body missing %%PDF- header")
+	}
+
+	// 3. Invalid format -> 400
+	reqBadFmt := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/report?format=xlsx", nil)
+	recBadFmt := httptest.NewRecorder()
+	router.ServeHTTP(recBadFmt, reqBadFmt)
+	if recBadFmt.Code != http.StatusBadRequest {
+		t.Fatalf("invalid format status = %d, want 400", recBadFmt.Code)
+	}
+
+	// 4. Range > 90 days -> 400
+	reqWide := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/report?format=csv&from=2026-01-01&to=2026-12-07", nil)
+	recWide := httptest.NewRecorder()
+	router.ServeHTTP(recWide, reqWide)
+	if recWide.Code != http.StatusBadRequest {
+		t.Fatalf("range >90d report status = %d, want 400", recWide.Code)
 	}
 }
