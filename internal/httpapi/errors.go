@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/domain"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
@@ -44,7 +45,7 @@ func writeDomainError(w http.ResponseWriter, err error, now time.Time) {
 		writeError(w, http.StatusNotFound, "ROOM_NOT_FOUND", "The requested room does not exist", now)
 	case errors.Is(err, domain.ErrBuildingNotFound):
 		writeError(w, http.StatusNotFound, "BUILDING_NOT_FOUND", "The requested building does not exist", now)
-	case errors.Is(err, room.ErrInvalidFilter), errors.Is(err, domain.ErrInvalidPeriod):
+	case errors.Is(err, room.ErrInvalidFilter), errors.Is(err, domain.ErrInvalidPeriod), errors.Is(err, analytics.ErrInvalidQuery):
 		writeError(w, http.StatusBadRequest, "INVALID_PARAMETERS", err.Error(), now)
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid or missing admin API key", now)
