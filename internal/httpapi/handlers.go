@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
@@ -16,6 +17,7 @@ import (
 type handlers struct {
 	rooms     *room.Service
 	closures  *closure.Service
+	analytics *analytics.Service
 	overrides OverrideStore
 	refresher MetadataRefresher
 	version   string

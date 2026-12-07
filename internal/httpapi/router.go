@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
@@ -18,6 +19,7 @@ type RouterOptions struct {
 	CampusResolver    CampusResolver
 	RoomService       *room.Service
 	ClosureService    *closure.Service
+	AnalyticsService  *analytics.Service
 	OverrideStore     OverrideStore
 	MetadataRefresher MetadataRefresher
 	AdminAPIKeys      []string
@@ -48,6 +50,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 	h := &handlers{
 		rooms:     opts.RoomService,
 		closures:  opts.ClosureService,
+		analytics: opts.AnalyticsService,
 		overrides: opts.OverrideStore,
 		refresher: opts.MetadataRefresher,
 		version:   opts.Version,
@@ -81,6 +84,10 @@ func NewRouter(opts RouterOptions) http.Handler {
 		v1.Get("/rooms/{code}/schedule", h.getRoomSchedule)
 		v1.Get("/rooms/{code}/alternatives", h.suggestAlternatives)
 		v1.Get("/health", h.health)
+
+		// Analytics & explainable prediction endpoints (read-only, zero PII)
+		v1.Get("/analytics/occupancy", h.getOccupancyStats)
+		v1.Get("/analytics/predictions", h.getAvailabilityPrediction)
 
 		// Admin-protected endpoints (closures & optional metadata overrides)
 		v1.Route("/admin", func(admin chi.Router) {

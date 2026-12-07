@@ -62,6 +62,7 @@ func run() error {
 	analyticsRepo := storage.NewAnalyticsRepository(pool)
 	closureSvc := closure.NewService(closureRepo, nil)
 	recorder := analytics.NewRecorder(analyticsRepo, closureRepo, logger)
+	analyticsSvc := analytics.NewService(analyticsRepo)
 
 	// 2. Ensure default campus exists on first boot, then load all enabled campuses.
 	if _, _, err := campusRepo.EnsureDefaultCampus(rootCtx, cfg); err != nil {
@@ -162,6 +163,7 @@ func run() error {
 		CampusResolver:    campusRepo,
 		RoomService:       roomSvc,
 		ClosureService:    closureSvc,
+		AnalyticsService:  analyticsSvc,
 		OverrideStore:     overrideRepo,
 		MetadataRefresher: refresher,
 		AdminAPIKeys:      cfg.AdminAPIKeys,

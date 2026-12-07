@@ -94,3 +94,163 @@ func (r *AnalyticsRepository) CountByCampus(ctx context.Context, campusID string
 	}
 	return count, nil
 }
+
+// GROUPING(room_code, building_code, slot_hour, day_of_week) bitmasks:
+// bit3=room_code (8), bit2=building_code (4), bit1=slot_hour (2), bit0=day_of_week (1).
+const (
+	grpSummary  = 15 // ()
+	grpByRoom   = 3  // (room_code, building_code)
+	grpByBldg   = 11 // (building_code)
+	grpByHour   = 13 // (slot_hour)
+	grpByWkday  = 14 // (day_of_week)
+)
+
+// QueryOccupancyStats computes overall, per-room, per-building, per-hour, and per-weekday
+// occupancy counts in a single index-backed GROUPING SETS scan.
+func (r *AnalyticsRepository) QueryOccupancyStats(ctx context.Context, query domain.OccupancyQuery) (domain.OccupancyAggregates, error) {
+	const q = `
+		SELECT
+			GROUPING(room_code, building_code, slot_hour, day_of_week) AS grp,
+			COALESCE(room_code, '')     AS room_code,
+			COALESCE(building_code, '') AS building_code,
+			COALESCE(slot_hour, -1)     AS slot_hour,
+			COALESCE(day_of_week, -1)   AS day_of_week,
+			COUNT(*)                                       AS total,
+			COUNT(*) FILTER (WHERE status = 'available')   AS available_cnt,
+			COUNT(*) FILTER (WHERE status = 'occupied')    AS occupied_cnt,
+			COUNT(*) FILTER (WHERE status = 'upcoming')    AS upcoming_cnt,
+			COUNT(*) FILTER (WHERE status = 'maintenance') AS maintenance_cnt
+		FROM occupancy_observations
+		WHERE campus_id = $1
+		  AND observed_at >= $2
+		  AND observed_at < $3
+		  AND ($4 = '' OR building_code = $4)
+		  AND ($5 = '' OR room_code = $5)
+		GROUP BY GROUPING SETS (
+			(),
+			(room_code, building_code),
+			(building_code),
+			(slot_hour),
+			(day_of_week)
+		)
+	`
+
+	rows, err := r.pool.Query(
+		ctx,
+		q,
+		query.CampusID,
+		query.From.UTC(),
+		query.To.UTC(),
+		query.BuildingCode,
+		query.RoomCode,
+	)
+	if err != nil {
+		return domain.OccupancyAggregates{}, fmt.Errorf("query occupancy stats: %w", err)
+	}
+	defer rows.Close()
+
+	agg := domain.OccupancyAggregates{
+		ByRoom:      []domain.RoomOccupancyRow{},
+		ByBuilding:  []domain.BuildingOccupancyRow{},
+		ByHour:      []domain.HourOccupancyRow{},
+		ByDayOfWeek: []domain.WeekdayOccupancyRow{},
+	}
+
+	for rows.Next() {
+		var (
+			grp          int
+			roomCode     string
+			buildingCode string
+			slotHour     int
+			dayOfWeek    int
+			counts       domain.StatusCounts
+		)
+		if err := rows.Scan(
+			&grp,
+			&roomCode,
+			&buildingCode,
+			&slotHour,
+			&dayOfWeek,
+			&counts.Total,
+			&counts.Available,
+			&counts.Occupied,
+			&counts.Upcoming,
+			&counts.Maintenance,
+		); err != nil {
+			return domain.OccupancyAggregates{}, fmt.Errorf("scan occupancy stats row: %w", err)
+		}
+
+		switch grp {
+		case grpSummary:
+			agg.Summary = counts
+		case grpByRoom:
+			agg.ByRoom = append(agg.ByRoom, domain.RoomOccupancyRow{
+				RoomCode:     roomCode,
+				BuildingCode: buildingCode,
+				Counts:       counts,
+			})
+		case grpByBldg:
+			agg.ByBuilding = append(agg.ByBuilding, domain.BuildingOccupancyRow{
+				BuildingCode: buildingCode,
+				Counts:       counts,
+			})
+		case grpByHour:
+			agg.ByHour = append(agg.ByHour, domain.HourOccupancyRow{
+				SlotHour: slotHour,
+				Counts:   counts,
+			})
+		case grpByWkday:
+			agg.ByDayOfWeek = append(agg.ByDayOfWeek, domain.WeekdayOccupancyRow{
+				DayOfWeek: dayOfWeek,
+				Counts:    counts,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return domain.OccupancyAggregates{}, fmt.Errorf("iterate occupancy stats rows: %w", err)
+	}
+
+	return agg, nil
+}
+
+// QueryPredictionCounts counts historical statuses for an exact (campus, room, weekday, hour)
+// pattern within [Since, Until), backed by ix_occupancy_observations_campus_pattern.
+func (r *AnalyticsRepository) QueryPredictionCounts(ctx context.Context, query domain.PredictionQuery) (domain.StatusCounts, error) {
+	const q = `
+		SELECT
+			COUNT(*)                                       AS total,
+			COUNT(*) FILTER (WHERE status = 'available')   AS available_cnt,
+			COUNT(*) FILTER (WHERE status = 'occupied')    AS occupied_cnt,
+			COUNT(*) FILTER (WHERE status = 'upcoming')    AS upcoming_cnt,
+			COUNT(*) FILTER (WHERE status = 'maintenance') AS maintenance_cnt
+		FROM occupancy_observations
+		WHERE campus_id = $1
+		  AND room_code = $2
+		  AND day_of_week = $3
+		  AND slot_hour = $4
+		  AND observed_at >= $5
+		  AND observed_at < $6
+	`
+
+	var counts domain.StatusCounts
+	err := r.pool.QueryRow(
+		ctx,
+		q,
+		query.CampusID,
+		query.RoomCode,
+		query.DayOfWeek,
+		query.SlotHour,
+		query.Since.UTC(),
+		query.Until.UTC(),
+	).Scan(
+		&counts.Total,
+		&counts.Available,
+		&counts.Occupied,
+		&counts.Upcoming,
+		&counts.Maintenance,
+	)
+	if err != nil {
+		return domain.StatusCounts{}, fmt.Errorf("query prediction counts: %w", err)
+	}
+	return counts, nil
+}
