@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/cache"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/config"
@@ -57,7 +59,9 @@ func run() error {
 	campusRepo := storage.NewCampusRepository(pool)
 	overrideRepo := storage.NewOverrideRepository(pool)
 	closureRepo := storage.NewClosureRepository(pool)
+	analyticsRepo := storage.NewAnalyticsRepository(pool)
 	closureSvc := closure.NewService(closureRepo, nil)
+	recorder := analytics.NewRecorder(analyticsRepo, closureRepo, logger)
 
 	// 2. Ensure default campus exists on first boot, then load all enabled campuses.
 	if _, _, err := campusRepo.EnsureDefaultCampus(rootCtx, cfg); err != nil {
@@ -81,6 +85,8 @@ func run() error {
 	registry := cache.NewRegistry()
 	clientsByCampus := make(map[string]googleworkspace.WorkspaceClient, len(wsConfigs))
 	syncers := make([]*syncer.CampusSyncer, 0, len(wsConfigs))
+	enabledCampusIDs := make([]string, 0, len(wsConfigs))
+	enabledCampuses := make([]domain.Campus, 0, len(wsConfigs))
 
 	for _, wsCfg := range wsConfigs {
 		campus, ok := campusByID[wsCfg.CampusID]
@@ -92,15 +98,18 @@ func run() error {
 			return fmt.Errorf("init workspace client for campus %q: %w", campus.Slug, err)
 		}
 		clientsByCampus[campus.ID] = client
+		enabledCampusIDs = append(enabledCampusIDs, campus.ID)
+		enabledCampuses = append(enabledCampuses, campus)
 
 		cc := registry.GetOrCreate(campus.ID)
 		cs := syncer.NewCampusSyncer(syncer.Options{
-			Campus:       campus,
-			WorkspaceCfg: wsCfg,
-			Client:       client,
-			Cache:        cc,
-			Overrides:    overrideRepo,
-			Logger:       logger,
+			Campus:         campus,
+			WorkspaceCfg:   wsCfg,
+			Client:         client,
+			Cache:          cc,
+			Overrides:      overrideRepo,
+			OnEventsSynced: recorder.OnEventsSynced(),
+			Logger:         logger,
 		})
 		syncers = append(syncers, cs)
 	}
@@ -115,8 +124,29 @@ func run() error {
 			"campus_id", campusID, "error", syncErr)
 	}
 
-	// 5. Launch background refresh loops.
+	// 4b. Opt-in synthetic demo history seeding (forbidden when APP_ENV=production).
+	if cfg.SeedDemoData {
+		for _, campus := range enabledCampuses {
+			if cc, ok := registry.Get(campus.ID); ok && cc.Metadata() != nil {
+				seeded, seedErr := recorder.SeedDemoHistory(rootCtx, campus, cc.Metadata().Rooms)
+				if seedErr != nil {
+					logger.Warn("demo history seed failed", "campus_slug", campus.Slug, "error", seedErr)
+				} else {
+					logger.Info("seeded synthetic demo occupancy history", "campus_slug", campus.Slug, "rows", seeded)
+				}
+			}
+		}
+	}
+
+	// 5. Launch background refresh loops and periodic analytics retention cleanup.
 	mgr.StartAll(rootCtx)
+
+	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		recorder.RunRetentionLoop(rootCtx, enabledCampusIDs, cfg.AnalyticsRetentionDays, time.Hour)
+	}()
 
 	// 6. Wire HTTP API server.
 	roomSvc := room.NewService(registry, closureRepo, func(campusID string) (googleworkspace.WorkspaceClient, bool) {
@@ -155,6 +185,7 @@ func run() error {
 	case err := <-errCh:
 		stop()
 		mgr.Wait()
+		bgWG.Wait()
 		return err
 	case <-rootCtx.Done():
 		logger.Info("shutdown signal received; draining connections")
@@ -166,6 +197,7 @@ func run() error {
 		logger.Warn("http server shutdown error", "error", err)
 	}
 	mgr.Wait()
+	bgWG.Wait()
 	logger.Info("graceful shutdown complete")
 	return nil
 }

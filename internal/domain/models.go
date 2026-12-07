@@ -162,3 +162,15 @@ type MetadataOverride struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 }
+
+// OccupancyObservation represents one 15-minute bucketed historical status sample
+// for a room, persisted in occupancy_observations for analytics and predictions.
+type OccupancyObservation struct {
+	CampusID     string
+	RoomCode     string
+	BuildingCode string
+	ObservedAt   time.Time
+	DayOfWeek    int // 0=Sunday .. 6=Saturday in campus local timezone
+	SlotHour     int // 0..23 in campus local timezone
+	Status       RoomStatus
+}
