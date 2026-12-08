@@ -14,6 +14,8 @@ var (
 	ErrInvalidPeriod    = errors.New("invalid time period")
 	ErrClosureOverlap   = errors.New("closure overlaps with existing closure")
 	ErrUnauthorized     = errors.New("unauthorized")
+	ErrWebhookNotFound  = errors.New("webhook subscription not found")
+	ErrInvalidWebhook   = errors.New("invalid webhook configuration")
 )
 
 // RoomStatus represents the mandatory room availability statuses.
@@ -173,4 +175,48 @@ type OccupancyObservation struct {
 	DayOfWeek    int // 0=Sunday .. 6=Saturday in campus local timezone
 	SlotHour     int // 0..23 in campus local timezone
 	Status       RoomStatus
+}
+
+// WebhookDeliveryStatus tracks the lifecycle of a durable webhook delivery attempt.
+type WebhookDeliveryStatus string
+
+const (
+	WebhookDeliveryPending   WebhookDeliveryStatus = "pending"
+	WebhookDeliveryDelivered WebhookDeliveryStatus = "delivered"
+	WebhookDeliveryFailed    WebhookDeliveryStatus = "failed"
+	WebhookDeliveryDead      WebhookDeliveryStatus = "dead"
+)
+
+// WebhookSubscription represents an admin-registered outbound webhook target for a campus.
+type WebhookSubscription struct {
+	ID               string
+	CampusID         string
+	URL              string
+	Events           []string
+	SigningSecretRef string
+	Active           bool
+	CreatedAt        time.Time
+}
+
+// WebhookDelivery represents a single durable outbound event delivery row.
+type WebhookDelivery struct {
+	ID             string
+	SubscriptionID string
+	EventID        string
+	EventType      string
+	Payload        []byte
+	Status         WebhookDeliveryStatus
+	Attempts       int
+	NextAttemptAt  time.Time
+	LastHTTPStatus *int
+	LastError      string
+	CreatedAt      time.Time
+	DeliveredAt    *time.Time
+}
+
+// ClaimedWebhookDelivery pairs a claimed delivery row with its target subscription details.
+type ClaimedWebhookDelivery struct {
+	WebhookDelivery
+	TargetURL        string
+	SigningSecretRef string
 }

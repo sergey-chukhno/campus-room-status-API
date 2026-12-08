@@ -26,10 +26,14 @@ tags:
     description: Advanced interval availability search and deterministic alternative-room suggestions.
   - name: Analytics & Reporting
     description: Historical occupancy statistics, explainable availability predictions, and CSV/PDF report export (bounded to 90 days, zero PII).
+  - name: Real-Time Events (SSE)
+    description: Push-based Server-Sent Events stream for live room status transitions and administrative closures (public, zero PII).
   - name: Admin — Closures
     description: Administrative room and building maintenance closures (protected by API key).
   - name: Admin — Overrides
     description: Optional per-campus metadata overrides for Google Workspace buildings/rooms (protected by API key).
+  - name: Admin — Webhooks
+    description: SSRF-safe outbound webhook subscriptions with HMAC-SHA256 signing and durable retry delivery (protected by API key).
 
 paths:
   /buildings:
@@ -595,6 +599,147 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+
+  /events/stream:
+    get:
+      tags: [Real-Time Events (SSE)]
+      summary: Subscribe to live campus events (Server-Sent Events)
+      description: "Opens a persistent Server-Sent Events (text/event-stream) connection emitting room.status_changed, closure.created, and closure.deleted events with periodic keepalive heartbeats."
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: building
+          in: query
+          description: Optional building code filter (e.g. BAT-A)
+          schema:
+            type: string
+        - name: room
+          in: query
+          description: Optional room code filter (e.g. AMPHI-A)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SSE event stream established
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /admin/webhooks:
+    post:
+      tags: [Admin — Webhooks]
+      summary: Register an SSRF-validated outbound webhook
+      description: "Creates a new webhook subscription for the resolved campus. Target URLs must use https:// (except when WEBHOOK_ALLOW_HTTP_DEV=true in non-production) and are checked against private, loopback, and cloud metadata IP ranges at both registration and dial time."
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+      responses:
+        '201':
+          description: Webhook subscription created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookSubscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    get:
+      tags: [Admin — Webhooks]
+      summary: List campus webhook subscriptions
+      description: "Returns all webhook subscriptions for the resolved campus. Signing secrets are never returned."
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+      responses:
+        '200':
+          description: Webhook subscriptions retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhooksListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/webhooks/{id}:
+    delete:
+      tags: [Admin — Webhooks]
+      summary: Delete a webhook subscription
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Webhook subscription deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/webhooks/{id}/deliveries:
+    get:
+      tags: [Admin — Webhooks]
+      summary: List recent webhook delivery attempts
+      description: "Returns recent durable delivery attempts (status, attempts, HTTP status, backoff schedule) for a campus webhook subscription."
+      security:
+        - ApiKeyAuth: []
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CampusQuery'
+        - $ref: '#/components/parameters/CampusHeader'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: "Maximum deliveries to return (1-100, default 50)."
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Delivery history retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveriesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -1228,3 +1373,109 @@ components:
           enum: [low, medium, high]
         explanation:
           type: string
+
+    CreateWebhookRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          example: "https://hooks.example.org/room-status"
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [room.status_changed, closure.created, closure.deleted]
+          example: [room.status_changed, closure.created]
+        signing_secret_ref:
+          type: string
+          description: "Optional HMAC-SHA256 signing secret or ENV:<VAR_NAME> reference (never returned in API responses)."
+          example: "ENV:CAMPUS_WEBHOOK_SECRET"
+
+    WebhookSubscription:
+      type: object
+      required: [id, url, events, has_signing_secret, active, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        has_signing_secret:
+          type: boolean
+        active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    WebhooksListResponse:
+      type: object
+      required: [timestamp, count, webhooks]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        count:
+          type: integer
+        webhooks:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookSubscription'
+
+    WebhookDelivery:
+      type: object
+      required: [id, subscription_id, event_id, event_type, status, attempts, next_attempt_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+        status:
+          type: string
+          enum: [pending, delivered, failed, dead]
+        attempts:
+          type: integer
+        next_attempt_at:
+          type: string
+          format: date-time
+        last_http_status:
+          type: integer
+          nullable: true
+        last_error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    WebhookDeliveriesResponse:
+      type: object
+      required: [timestamp, count, deliveries]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        count:
+          type: integer
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookDelivery'

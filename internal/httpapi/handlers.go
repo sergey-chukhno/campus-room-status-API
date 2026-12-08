@@ -13,6 +13,7 @@ import (
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/realtime"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/webhook"
 )
 
 type handlers struct {
@@ -20,6 +21,7 @@ type handlers struct {
 	closures     *closure.Service
 	analytics    *analytics.Service
 	events       *realtime.Broker
+	webhooks     *webhook.Service
 	sseHeartbeat time.Duration
 	overrides    OverrideStore
 	refresher    MetadataRefresher
