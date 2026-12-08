@@ -23,6 +23,7 @@ import (
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/storage"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/syncer"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/webhook"
 )
 
 const version = "1.0.0"
@@ -61,11 +62,14 @@ func run() error {
 	overrideRepo := storage.NewOverrideRepository(pool)
 	closureRepo := storage.NewClosureRepository(pool)
 	analyticsRepo := storage.NewAnalyticsRepository(pool)
+	webhookRepo := storage.NewWebhookRepository(pool)
 	eventBroker := realtime.NewBroker()
 	eventDetector := realtime.NewDetector(eventBroker, closureRepo, logger)
 	closureSvc := closure.NewService(closureRepo, eventDetector.OnClosureChanged())
 	recorder := analytics.NewRecorder(analyticsRepo, closureRepo, logger)
 	analyticsSvc := analytics.NewService(analyticsRepo)
+	webhookSvc := webhook.NewService(webhookRepo, cfg.WebhookAllowHTTPDev)
+	webhookWorker := webhook.NewWorker(webhookRepo, eventBroker, logger)
 
 	// 2. Ensure default campus exists on first boot, then load all enabled campuses.
 	if _, _, err := campusRepo.EnsureDefaultCampus(rootCtx, cfg); err != nil {
@@ -153,10 +157,18 @@ func run() error {
 	mgr.StartAll(rootCtx)
 
 	var bgWG sync.WaitGroup
-	bgWG.Add(1)
+	bgWG.Add(3)
 	go func() {
 		defer bgWG.Done()
 		recorder.RunRetentionLoop(rootCtx, enabledCampusIDs, cfg.AnalyticsRetentionDays, time.Hour)
+	}()
+	go func() {
+		defer bgWG.Done()
+		webhookWorker.RunEnqueuer(rootCtx)
+	}()
+	go func() {
+		defer bgWG.Done()
+		webhookWorker.RunDispatcher(rootCtx)
 	}()
 
 	// 6. Wire HTTP API server.
@@ -175,6 +187,7 @@ func run() error {
 		ClosureService:    closureSvc,
 		AnalyticsService:  analyticsSvc,
 		EventBroker:       eventBroker,
+		WebhookService:    webhookSvc,
 		OverrideStore:     overrideRepo,
 		MetadataRefresher: refresher,
 		AdminAPIKeys:      cfg.AdminAPIKeys,

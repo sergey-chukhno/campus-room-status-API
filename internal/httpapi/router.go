@@ -11,6 +11,7 @@ import (
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/realtime"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/webhook"
 )
 
 // RouterOptions configures the HTTP API router and middleware stack.
@@ -22,6 +23,7 @@ type RouterOptions struct {
 	ClosureService       *closure.Service
 	AnalyticsService     *analytics.Service
 	EventBroker          *realtime.Broker
+	WebhookService       *webhook.Service
 	SSEHeartbeatInterval time.Duration
 	OverrideStore        OverrideStore
 	MetadataRefresher MetadataRefresher
@@ -55,6 +57,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 		closures:     opts.ClosureService,
 		analytics:    opts.AnalyticsService,
 		events:       opts.EventBroker,
+		webhooks:     opts.WebhookService,
 		sseHeartbeat: opts.SSEHeartbeatInterval,
 		overrides:    opts.OverrideStore,
 		refresher:    opts.MetadataRefresher,
@@ -107,6 +110,10 @@ func NewRouter(opts RouterOptions) http.Handler {
 			admin.Put("/overrides", h.upsertOverride)
 			admin.Get("/overrides", h.listOverrides)
 			admin.Delete("/overrides/{id}", h.deleteOverride)
+			admin.Post("/webhooks", h.createWebhook)
+			admin.Get("/webhooks", h.listWebhooks)
+			admin.Delete("/webhooks/{id}", h.deleteWebhook)
+			admin.Get("/webhooks/{id}/deliveries", h.listWebhookDeliveries)
 		})
 	})
 

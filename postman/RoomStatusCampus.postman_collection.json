@@ -179,6 +179,66 @@
           }
         }
       ]
+    },
+    {
+      "name": "Real-Time SSE & Webhooks (M5)",
+      "item": [
+        {
+          "name": "GET Real-Time SSE Event Stream",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "text/event-stream" }
+            ],
+            "url": "{{base_url}}/events/stream"
+          }
+        },
+        {
+          "name": "POST Register Webhook Subscription",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"https://hooks.example.org/room-status\",\n  \"events\": [\"room.status_changed\", \"closure.created\", \"closure.deleted\"],\n  \"signing_secret_ref\": \"ENV:CAMPUS_WEBHOOK_SECRET\"\n}"
+            },
+            "url": "{{base_url}}/admin/webhooks"
+          }
+        },
+        {
+          "name": "GET List Webhook Subscriptions",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "url": "{{base_url}}/admin/webhooks"
+          }
+        },
+        {
+          "name": "GET List Webhook Deliveries",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "url": "{{base_url}}/admin/webhooks/{{webhook_id}}/deliveries"
+          }
+        },
+        {
+          "name": "DELETE Webhook Subscription",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "X-API-Key", "value": "{{admin_api_key}}" }
+            ],
+            "url": "{{base_url}}/admin/webhooks/{{webhook_id}}"
+          }
+        }
+      ]
     }
   ]
 }
