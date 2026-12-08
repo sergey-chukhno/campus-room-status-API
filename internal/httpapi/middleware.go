@@ -43,6 +43,18 @@ func (sr *statusRecorder) WriteHeader(code int) {
 	sr.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap exposes the underlying ResponseWriter for http.ResponseController (e.g. SSE deadlines).
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+// Flush forwards streaming flushes (SSE) to the underlying ResponseWriter when supported.
+func (sr *statusRecorder) Flush() {
+	if f, ok := sr.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // RecoverMiddleware catches panics inside handlers, logs via slog.Error,
 // and returns a clean 500 JSON error envelope without leaking stack traces.
 func RecoverMiddleware(logger *slog.Logger, nowFn func() time.Time) func(http.Handler) http.Handler {

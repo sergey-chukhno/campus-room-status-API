@@ -9,6 +9,7 @@ import (
 
 	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/realtime"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
 
@@ -17,10 +18,12 @@ type RouterOptions struct {
 	Version           string
 	Logger            *slog.Logger
 	CampusResolver    CampusResolver
-	RoomService       *room.Service
-	ClosureService    *closure.Service
-	AnalyticsService  *analytics.Service
-	OverrideStore     OverrideStore
+	RoomService          *room.Service
+	ClosureService       *closure.Service
+	AnalyticsService     *analytics.Service
+	EventBroker          *realtime.Broker
+	SSEHeartbeatInterval time.Duration
+	OverrideStore        OverrideStore
 	MetadataRefresher MetadataRefresher
 	AdminAPIKeys      []string
 	RateLimitRPS      float64
@@ -48,13 +51,15 @@ func NewRouter(opts RouterOptions) http.Handler {
 	}
 
 	h := &handlers{
-		rooms:     opts.RoomService,
-		closures:  opts.ClosureService,
-		analytics: opts.AnalyticsService,
-		overrides: opts.OverrideStore,
-		refresher: opts.MetadataRefresher,
-		version:   opts.Version,
-		nowFn:     nowFn,
+		rooms:        opts.RoomService,
+		closures:     opts.ClosureService,
+		analytics:    opts.AnalyticsService,
+		events:       opts.EventBroker,
+		sseHeartbeat: opts.SSEHeartbeatInterval,
+		overrides:    opts.OverrideStore,
+		refresher:    opts.MetadataRefresher,
+		version:      opts.Version,
+		nowFn:        nowFn,
 	}
 
 	limiter := NewIPRateLimiter(rps, burst)
@@ -89,6 +94,9 @@ func NewRouter(opts RouterOptions) http.Handler {
 		v1.Get("/analytics/occupancy", h.getOccupancyStats)
 		v1.Get("/analytics/predictions", h.getAvailabilityPrediction)
 		v1.Get("/analytics/report", h.exportOccupancyReport)
+
+		// Real-time Server-Sent Events stream (read-only, zero PII)
+		v1.Get("/events/stream", h.streamEvents)
 
 		// Admin-protected endpoints (closures & optional metadata overrides)
 		v1.Route("/admin", func(admin chi.Router) {

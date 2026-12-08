@@ -11,17 +11,20 @@ import (
 
 	"github.com/sergey-chukhno/campus-room-status-API/internal/analytics"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/closure"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/realtime"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 )
 
 type handlers struct {
-	rooms     *room.Service
-	closures  *closure.Service
-	analytics *analytics.Service
-	overrides OverrideStore
-	refresher MetadataRefresher
-	version   string
-	nowFn     func() time.Time
+	rooms        *room.Service
+	closures     *closure.Service
+	analytics    *analytics.Service
+	events       *realtime.Broker
+	sseHeartbeat time.Duration
+	overrides    OverrideStore
+	refresher    MetadataRefresher
+	version      string
+	nowFn        func() time.Time
 }
 
 func (h *handlers) listBuildings(w http.ResponseWriter, r *http.Request) {

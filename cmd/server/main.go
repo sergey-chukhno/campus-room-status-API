@@ -19,6 +19,7 @@ import (
 	"github.com/sergey-chukhno/campus-room-status-API/internal/domain"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/googleworkspace"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/httpapi"
+	"github.com/sergey-chukhno/campus-room-status-API/internal/realtime"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/room"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/storage"
 	"github.com/sergey-chukhno/campus-room-status-API/internal/syncer"
@@ -60,7 +61,9 @@ func run() error {
 	overrideRepo := storage.NewOverrideRepository(pool)
 	closureRepo := storage.NewClosureRepository(pool)
 	analyticsRepo := storage.NewAnalyticsRepository(pool)
-	closureSvc := closure.NewService(closureRepo, nil)
+	eventBroker := realtime.NewBroker()
+	eventDetector := realtime.NewDetector(eventBroker, closureRepo, logger)
+	closureSvc := closure.NewService(closureRepo, eventDetector.OnClosureChanged())
 	recorder := analytics.NewRecorder(analyticsRepo, closureRepo, logger)
 	analyticsSvc := analytics.NewService(analyticsRepo)
 
@@ -89,6 +92,13 @@ func run() error {
 	enabledCampusIDs := make([]string, 0, len(wsConfigs))
 	enabledCampuses := make([]domain.Campus, 0, len(wsConfigs))
 
+	recorderHook := recorder.OnEventsSynced()
+	detectorHook := eventDetector.OnEventsSynced()
+	onEventsSynced := func(ctx context.Context, campus domain.Campus, meta *cache.MetadataSnapshot, prevEvents, newEvents *cache.EventsSnapshot) {
+		recorderHook(ctx, campus, meta, prevEvents, newEvents)
+		detectorHook(ctx, campus, meta, prevEvents, newEvents)
+	}
+
 	for _, wsCfg := range wsConfigs {
 		campus, ok := campusByID[wsCfg.CampusID]
 		if !ok {
@@ -109,7 +119,7 @@ func run() error {
 			Client:         client,
 			Cache:          cc,
 			Overrides:      overrideRepo,
-			OnEventsSynced: recorder.OnEventsSynced(),
+			OnEventsSynced: onEventsSynced,
 			Logger:         logger,
 		})
 		syncers = append(syncers, cs)
@@ -164,6 +174,7 @@ func run() error {
 		RoomService:       roomSvc,
 		ClosureService:    closureSvc,
 		AnalyticsService:  analyticsSvc,
+		EventBroker:       eventBroker,
 		OverrideStore:     overrideRepo,
 		MetadataRefresher: refresher,
 		AdminAPIKeys:      cfg.AdminAPIKeys,
