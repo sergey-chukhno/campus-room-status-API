@@ -69,6 +69,7 @@ func NewRouter(opts RouterOptions) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(RecoverMiddleware(logger, nowFn))
+	r.Use(SecurityHeadersMiddleware)
 	r.Use(BodyLimitMiddleware)
 	r.Use(limiter.Middleware(nowFn))
 	r.Use(RequestLogMiddleware(logger))

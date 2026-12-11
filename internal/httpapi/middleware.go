@@ -108,6 +108,19 @@ func BodyLimitMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// SecurityHeadersMiddleware adds baseline defensive HTTP response headers
+// across all routes without breaking Swagger UI (/docs).
+func SecurityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // CampusMiddleware resolves the target campus from ?campus=<slug> or X-Campus header,
 // falling back transparently to the default campus for single-campus JVSI screens.
 func CampusMiddleware(resolver CampusResolver, nowFn func() time.Time) func(http.Handler) http.Handler {
