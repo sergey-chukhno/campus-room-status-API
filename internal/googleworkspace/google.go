@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +49,7 @@ func NewGoogleClient(ctx context.Context, wsCfg domain.WorkspaceConfig, enableAd
 		return nil, errors.New("google credentials_ref is empty")
 	}
 
-	rawJSON, err := os.ReadFile(credPath)
+	rawJSON, err := os.ReadFile(filepath.Clean(credPath)) // #nosec G304 -- operator-configured GOOGLE_APPLICATION_CREDENTIALS path, never user HTTP input
 	if err != nil {
 		return nil, fmt.Errorf("read google service account credentials file: %w", err)
 	}
