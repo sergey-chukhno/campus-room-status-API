@@ -184,7 +184,7 @@ func (w *Worker) deliverOne(ctx context.Context, item domain.ClaimedWebhookDeliv
 		req.Header.Set(HeaderSignature, SignPayload(secret, item.Payload))
 	}
 
-	resp, err := w.httpClient.Do(req)
+	resp, err := w.httpClient.Do(req) // #nosec G704 -- TargetURL is SSRF-validated at registration and dial time by NewSafeHTTPClient
 	if err != nil {
 		w.recordFailure(ctx, item, nil, truncateErr(err.Error()))
 		return
