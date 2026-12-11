@@ -77,4 +77,6 @@ go test -race ./...
 - **[docs/security.md](docs/security.md)** — Admin auth, two-stage SSRF protection, HMAC-SHA256 verification, zero-PII/redaction, `gosec`, `govulncheck`, and non-root Docker hardening.
 - **[docs/operations.md](docs/operations.md)** — Environment variables, `fake` / `hybrid` / `google` provider modes, retention, troubleshooting, and the **step-by-step Final Demo Playbook**.
 - **[docs/testing-and-benchmarks.md](docs/testing-and-benchmarks.md)** — Testing strategy, benchmark testing scenario (scope, honest limits, interpretation), and real measured `testing.B` + PostgreSQL 16 `EXPLAIN (ANALYZE, BUFFERS)` results.
+- **[docs/manual-e2e-test-guide.md](docs/manual-e2e-test-guide.md)** — Step-by-step manual Swagger UI testing guide covering every API endpoint and feature.
+- **[docs/future-roadmap.md](docs/future-roadmap.md)** — Production roadmap across Campus Management, Security, Deployment & Observability, and Performance & Scale.
 - **[docs/adr/](docs/adr/)** — Architecture Decision Records (`ADR-001`, `ADR-002`).
