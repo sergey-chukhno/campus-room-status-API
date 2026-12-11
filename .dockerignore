@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.secrets
+*service-account*.json
+*credentials*.json
+docs/final-reports
+*.pdf
+*.md
+!openapi/openapi.yaml
+postman
+scripts
+tmp
+bin
